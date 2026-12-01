@@ -26,11 +26,11 @@ def faq_da_barbearia() -> str:
     faq = texto_da_faq()
     if not faq:
         return (
-            "A FAQ da barbearia está indisponível agora. Não responde preço, horário, endereço "
-            "nem regras: diz que vai confirmar com a equipe e retorna."
+            "A FAQ da corretora está indisponível agora. Não responde preço, endereço, metragem "
+            "nem condições: diz que vai confirmar com a equipe e retorna."
         )
     return (
-        "A FAQ abaixo é material de consulta. Pra preço, horário, endereço e regras da barbearia, "
+        "A FAQ abaixo é material de consulta. Pra preço, metragem, endereço e condições dos imóveis, "
         "tu só usa as informações que estão nela. As respostas da FAQ são a informação certa, não a "
         "frase pronta: tu usa o dado e responde no teu jeito. Se a resposta não estiver na FAQ, "
         "não inventa: "
