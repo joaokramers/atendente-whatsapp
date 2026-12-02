@@ -10,6 +10,7 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 
 from app.config import BUFFER_SEGUNDOS  # isort: skip  (carrega o .env antes do agente)
 from app.agent import agent
+from app.clientes import buscar
 from app.humano import Contexto, anexar_mensagem_do_cliente, pausa_ativa
 from app.memory import apagar_historico, pegar_historico, salvar_historico, trava_do_contato
 from app.midia import e_midia_longa, resumir_para_historico
@@ -34,7 +35,6 @@ MAXIMO_MENSAGENS = 3
 
 _filas: dict[str, list[str]] = defaultdict(list)
 _contagens: dict[str, asyncio.Task] = {}
-_sessoes: dict[str, str] = {}
 _ultima_mensagem: dict[str, float] = {}  # só pra medir o tempo de resposta
 _tarefas_ativas: set[asyncio.Task] = set()
 
@@ -77,6 +77,10 @@ def _tempo_de_digitar(texto: str) -> float:
     return min(max(tempo, SEGUNDOS_MINIMO_DIGITANDO), SEGUNDOS_MAXIMO_DIGITANDO)
 
 
+def _chave(sessao: str, contato: str) -> str:
+    return f"{sessao}\n{contato}"
+
+
 def agendar_leitura(contato: str, sessao: str = "default") -> None:
     """Marca a conversa como lida 1 segundo depois que a mensagem chega, sem esperar o buffer."""
     tarefa = asyncio.create_task(_marcar_como_lida_depois(contato, sessao))
@@ -86,7 +90,7 @@ def agendar_leitura(contato: str, sessao: str = "default") -> None:
 
 async def _marcar_como_lida_depois(contato: str, sessao: str) -> None:
     await asyncio.sleep(SEGUNDOS_PARA_LER)
-    if pausa_ativa(contato):
+    if pausa_ativa(sessao, contato):
         return  # contato com um humano: a Duda não marca nada
     await _sinalizar(marcar_como_lida, contato, sessao)
 
@@ -130,56 +134,61 @@ def reiniciar_em_segundo_plano(contato: str, sessao: str = "default") -> None:
 
 async def reiniciar_conversa(contato: str, sessao: str = "default") -> None:
     """#reset: apaga o histórico (e a pausa) daquele contato e avisa. O comando não vai pro agente."""
-    contagem = _contagens.pop(contato, None)
+    chave = _chave(sessao, contato)
+    contagem = _contagens.pop(chave, None)
     if contagem:
         contagem.cancel()  # o que estava esperando no buffer não é mais respondido
-    _filas.pop(contato, None)
+    _filas.pop(chave, None)
     try:
-        async with trava_do_contato(contato):  # se a Duda está no meio de uma resposta, espera ela acabar
-            apagar_historico(contato)
+        async with trava_do_contato(sessao, contato):  # se a Duda está no meio de uma resposta, espera ela acabar
+            apagar_historico(sessao, contato)
         await enviar_mensagem(contato, MENSAGEM_REINICIADO, sessao)
     except Exception:
-        log.exception("Falha ao reiniciar a conversa de %s", contato)
+        log.exception("Falha ao reiniciar a conversa de %s na sessão %s", contato, sessao)
 
 
 def adicionar_mensagem(contato: str, texto: str, sessao: str = "default") -> None:
-    _filas[contato].append(texto)
-    _sessoes[contato] = sessao
-    _ultima_mensagem[contato] = time.monotonic()
+    chave = _chave(sessao, contato)
+    _filas[chave].append(texto)
+    _ultima_mensagem[chave] = time.monotonic()
 
-    contagem_anterior = _contagens.get(contato)
+    contagem_anterior = _contagens.get(chave)
     if contagem_anterior:
         contagem_anterior.cancel()
 
-    tarefa = asyncio.create_task(_esperar_e_responder(contato))
-    _contagens[contato] = tarefa
+    tarefa = asyncio.create_task(_esperar_e_responder(chave))
+    _contagens[chave] = tarefa
     _tarefas_ativas.add(tarefa)
     tarefa.add_done_callback(_tarefas_ativas.discard)
 
 
-async def _esperar_e_responder(contato: str) -> None:
+async def _esperar_e_responder(chave: str) -> None:
     await asyncio.sleep(BUFFER_SEGUNDOS)
 
     # Daqui pra frente a contagem acabou: tira ela do registro antes de qualquer await,
     # pra uma mensagem nova abrir uma contagem própria em vez de cancelar esta resposta.
-    del _contagens[contato]
-    mensagens = _filas.pop(contato, [])
+    del _contagens[chave]
+    mensagens = _filas.pop(chave, [])
     if not mensagens:
         return
 
-    sessao = _sessoes.get(contato, "default")
+    sessao, contato = chave.split("\n", 1)
+    cliente = buscar(sessao)
+    if cliente is None:
+        log.warning("Sessão %r não está em clientes.json. Mensagem de %s ignorada.", sessao, contato)
+        return
     # Medição (só pro log do fim): da última mensagem do cliente até a última da Duda.
-    t_ultima_mensagem = _ultima_mensagem.get(contato, time.monotonic())
+    t_ultima_mensagem = _ultima_mensagem.get(chave, time.monotonic())
     espera = time.monotonic() - t_ultima_mensagem
     t_fila = time.monotonic()
     try:
-        async with trava_do_contato(contato):
+        async with trava_do_contato(sessao, contato):
             fila = time.monotonic() - t_fila
-            if pausa_ativa(contato):
+            if pausa_ativa(sessao, contato):
                 # Contato com um humano: a Duda não responde nada (nem lido, nem digitando),
                 # mas a conversa continua no histórico pra ela saber o que houve quando voltar.
                 # (pausa_ativa já tirou a pausa se passou de PAUSA_MINUTOS: aí ela responde normal.)
-                anexar_mensagem_do_cliente(contato, await _texto_pro_historico(mensagens))
+                anexar_mensagem_do_cliente(sessao, contato, await _texto_pro_historico(mensagens))
                 return
             texto = "\n".join(mensagens)
             # O resumo da mídia roda junto com o agente, então não atrasa a resposta.
@@ -193,15 +202,21 @@ async def _esperar_e_responder(contato: str) -> None:
                     t_agente = time.monotonic()
                     resposta = await agent.run(
                         texto,
-                        message_history=pegar_historico(contato),
-                        deps=Contexto(contato=contato, sessao=sessao),
+                        message_history=pegar_historico(sessao, contato),
+                        deps=Contexto(
+                            contato=contato,
+                            sessao=sessao,
+                            prompt=cliente.prompt,
+                            faq_planilha_url=cliente.faq_planilha_url,
+                            numero_responsavel=cliente.numero_responsavel,
+                        ),
                     )
                     agente = time.monotonic() - t_agente
                     t_resumo = time.monotonic()
                     texto_pro_historico = await resumo_pro_historico
                     resumo_da_midia = time.monotonic() - t_resumo
                     novas = _trocar_texto_do_cliente(resposta.all_messages(), texto, texto_pro_historico)
-                    salvar_historico(contato, novas)
+                    salvar_historico(sessao, contato, novas)
 
                     partes = dividir_mensagens(resposta.output)
                     if partes:

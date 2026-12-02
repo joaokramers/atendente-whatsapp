@@ -2,7 +2,7 @@
 import csv
 import io
 import logging
-import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -13,10 +13,10 @@ log = logging.getLogger(__name__)
 
 CACHE_SEGUNDOS = 60
 COLUNAS = ("categoria", "pergunta", "resposta")
-COPIA_LOCAL = Path(__file__).resolve().parent.parent / "documentos" / "faq.csv"
+PASTA_DOCUMENTOS = Path(__file__).resolve().parent.parent / "documentos"
 
 _trava = threading.Lock()
-_cache: dict = {"quando": None, "linhas": None}  # "linhas": a última FAQ boa, na memória
+_caches: dict[str, dict] = {}  # sessão -> {"quando", "linhas", "url"}
 
 
 def _ler_linhas(conteudo_csv: str) -> list[dict] | None:
@@ -39,68 +39,81 @@ def _baixar_csv(url: str) -> str:
     return resposta.content.decode("utf-8-sig")
 
 
-def _ler_copia_local() -> list[dict] | None:
-    if not COPIA_LOCAL.exists():
+def _copia_local(sessao: str) -> Path:
+    nome = re.sub(r"[^\w.@-]", "_", sessao)
+    return PASTA_DOCUMENTOS / nome / "faq.csv"
+
+
+def _ler_copia_local(sessao: str) -> list[dict] | None:
+    caminho = _copia_local(sessao)
+    if not caminho.exists():
         return None
-    return _ler_linhas(COPIA_LOCAL.read_text(encoding="utf-8-sig"))
+    return _ler_linhas(caminho.read_text(encoding="utf-8-sig"))
 
 
-def _carregar() -> list[dict] | None:
-    url = os.environ.get("FAQ_PLANILHA_URL", "").strip()
+def _carregar(sessao: str, url: str) -> list[dict] | None:
     if url:
         try:
             conteudo = _baixar_csv(url)
             linhas = _ler_linhas(conteudo)
             if linhas is not None:
-                COPIA_LOCAL.parent.mkdir(parents=True, exist_ok=True)
-                COPIA_LOCAL.write_text(conteudo, encoding="utf-8")
+                caminho = _copia_local(sessao)
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                caminho.write_text(conteudo, encoding="utf-8")
                 return linhas
             log.warning(
-                "A planilha da FAQ veio sem as colunas %s (link errado ou planilha fechada?). "
+                "A planilha da FAQ de %s veio sem as colunas %s (link errado ou planilha fechada?). "
                 "Usando a última versão boa.",
+                sessao,
                 ", ".join(COLUNAS),
             )
         except Exception as erro:
-            log.warning("Não consegui baixar a FAQ (%s). Usando a última versão boa.", erro)
+            log.warning("Não consegui baixar a FAQ de %s (%s). Usando a última versão boa.", sessao, erro)
     else:
-        log.warning("FAQ_PLANILHA_URL não está definida. Usando a última versão boa.")
+        log.warning("A sessão %s não tem planilha. Usando a última versão boa.", sessao)
 
-    # Download falhou: a última boa da memória, e se não houver, a cópia salva em documentos/.
-    if _cache["linhas"] is not None:
-        return _cache["linhas"]
-    return _ler_copia_local()
-
-
-def carregar_faq() -> list[dict] | None:
-    """FAQ atual. Com a FAQ já na memória, nunca espera o download: devolve a que tem e, quando o
-    cache vence (60 s), baixa a nova em segundo plano. Só a primeira vez, sem FAQ nenhuma na
-    memória, espera o download (ou usa a cópia em documentos/)."""
     with _trava:
-        vencido = _cache["quando"] is None or time.monotonic() - _cache["quando"] >= CACHE_SEGUNDOS
-        if not vencido:
-            return _cache["linhas"]
-        if _cache["linhas"] is not None:
-            # Marca já, pra não disparar outro download enquanto este não termina.
-            _cache["quando"] = time.monotonic()
-            threading.Thread(target=_atualizar_em_segundo_plano, daemon=True).start()
-            return _cache["linhas"]
-        linhas = _carregar()  # primeira vez: não tem o que devolver, então espera
-        _cache["quando"] = time.monotonic()  # mesmo se falhar: só tenta de novo em 60 segundos
-        if linhas is not None:
-            _cache["linhas"] = linhas
+        linhas = _caches.get(sessao, {}).get("linhas")
+    if linhas is not None:
         return linhas
+    return _ler_copia_local(sessao)
 
 
-def _atualizar_em_segundo_plano() -> None:
-    linhas = _carregar()  # a rede roda sem segurar a trava: as respostas não esperam por ela
+def carregar_faq(sessao: str, url: str) -> list[dict] | None:
+    """FAQ desta sessão. Com a FAQ já na memória, nunca espera o download: devolve a que tem e,
+    quando o cache vence (60 s), baixa a nova em segundo plano. Só a primeira vez, sem FAQ nenhuma
+    na memória, espera o download (ou usa a cópia em documentos/)."""
+    with _trava:
+        cache = _caches.setdefault(sessao, {"quando": None, "linhas": None, "url": url})
+        cache["url"] = url
+        vencido = cache["quando"] is None or time.monotonic() - cache["quando"] >= CACHE_SEGUNDOS
+        if not vencido:
+            return cache["linhas"]
+        if cache["linhas"] is not None:
+            cache["quando"] = time.monotonic()
+            threading.Thread(
+                target=_atualizar_em_segundo_plano, args=(sessao, url), daemon=True
+            ).start()
+            return cache["linhas"]
+    linhas = _carregar(sessao, url)  # primeira vez: não tem o que devolver, então espera
+    with _trava:
+        cache = _caches.setdefault(sessao, {"quando": None, "linhas": None, "url": url})
+        cache["quando"] = time.monotonic()  # mesmo se falhar: só tenta de novo em 60 segundos
+        if linhas is not None:
+            cache["linhas"] = linhas
+        return cache["linhas"] if linhas is None else linhas
+
+
+def _atualizar_em_segundo_plano(sessao: str, url: str) -> None:
+    linhas = _carregar(sessao, url)  # a rede roda sem segurar a trava: as respostas não esperam por ela
     with _trava:
         if linhas is not None:
-            _cache["linhas"] = linhas
+            _caches.setdefault(sessao, {"quando": None, "linhas": None, "url": url})["linhas"] = linhas
 
 
-def texto_da_faq() -> str:
+def texto_da_faq(sessao: str, url: str) -> str:
     """A FAQ em texto, agrupada por categoria. Vazio se não houver FAQ nenhuma."""
-    linhas = carregar_faq()
+    linhas = carregar_faq(sessao, url)
     if not linhas:
         return ""
     por_categoria: dict[str, list[dict]] = {}

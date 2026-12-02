@@ -1,6 +1,5 @@
 # Define o agente PydanticAI, rodando num modelo via OpenRouter, com o prompt da Duda, a FAQ, a data de hoje e a ferramenta de chamar um humano. Peça: LLM.
 from datetime import datetime
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from pydantic_ai import Agent, RunContext
@@ -9,28 +8,29 @@ from pydantic_ai.settings import ModelSettings
 from app.faq import texto_da_faq
 from app.humano import Contexto, chamar_humano_agora
 
-CAMINHO_PROMPT = Path(__file__).resolve().parent.parent / "prompts" / "system_prompt.md"
-
 agent = Agent(
     "openrouter:openai/gpt-6-luna",
     deps_type=Contexto,
-    instructions=CAMINHO_PROMPT.read_text(encoding="utf-8"),
     # Sem isso, uma chamada que fica pendurada espera até 10 minutos (o padrão do cliente).
     model_settings=ModelSettings(timeout=30),
 )
 
 
+@agent.instructions
+def prompt_do_cliente(ctx: RunContext[Contexto]) -> str:
+    return ctx.deps.prompt
+
 
 @agent.instructions
-def faq_da_barbearia() -> str:
-    faq = texto_da_faq()
+def faq_do_negocio(ctx: RunContext[Contexto]) -> str:
+    faq = texto_da_faq(ctx.deps.sessao, ctx.deps.faq_planilha_url)
     if not faq:
         return (
-            "A FAQ da corretora está indisponível agora. Não responde preço, endereço, metragem "
-            "nem condições: diz que vai confirmar com a equipe e retorna."
+            "A FAQ deste negócio está indisponível agora. Não responde preço, horário, endereço "
+            "nem regras: diz que vai confirmar com a equipe e retorna."
         )
     return (
-        "A FAQ abaixo é material de consulta. Pra preço, metragem, endereço e condições dos imóveis, "
+        "A FAQ abaixo é material de consulta. Pra preço, horário, endereço e regras deste negócio, "
         "tu só usa as informações que estão nela. As respostas da FAQ são a informação certa, não a "
         "frase pronta: tu usa o dado e responde no teu jeito. Se a resposta não estiver na FAQ, "
         "não inventa: "

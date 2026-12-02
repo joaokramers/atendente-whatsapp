@@ -20,14 +20,21 @@ PASTA_HISTORICO = Path(__file__).resolve().parent.parent / "historico"
 _travas: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
-def trava_do_contato(contato: str) -> asyncio.Lock:
-    """Uma trava por contato: quem lê e grava o histórico dele segura essa trava."""
-    return _travas[contato]
+def _chave(sessao: str, contato: str) -> str:
+    return f"{sessao}\n{contato}"
 
 
-def _caminho(contato: str) -> Path:
-    nome_seguro = re.sub(r"[^\w.@-]", "_", contato)
-    return PASTA_HISTORICO / f"{nome_seguro}.json"
+def trava_do_contato(sessao: str, contato: str) -> asyncio.Lock:
+    """Uma trava por sessão e contato: quem lê e grava o histórico dele segura essa trava."""
+    return _travas[_chave(sessao, contato)]
+
+
+def _nome_seguro(texto: str) -> str:
+    return re.sub(r"[^\w.@-]", "_", texto)
+
+
+def _caminho(sessao: str, contato: str) -> Path:
+    return PASTA_HISTORICO / _nome_seguro(sessao) / f"{_nome_seguro(contato)}.json"
 
 
 def _e_mensagem_do_cliente(mensagem: ModelMessage) -> bool:
@@ -49,33 +56,34 @@ def _limitar(mensagens: list[ModelMessage]) -> list[ModelMessage]:
     return recorte
 
 
-def pegar_historico(contato: str) -> list[ModelMessage]:
-    caminho = _caminho(contato)
+def pegar_historico(sessao: str, contato: str) -> list[ModelMessage]:
+    caminho = _caminho(sessao, contato)
     if not caminho.exists():
         return []
     return ModelMessagesTypeAdapter.validate_json(caminho.read_bytes())
 
 
-def salvar_historico(contato: str, mensagens: list[ModelMessage]) -> None:
-    PASTA_HISTORICO.mkdir(exist_ok=True)
-    _caminho(contato).write_bytes(ModelMessagesTypeAdapter.dump_json(_limitar(mensagens)))
+def salvar_historico(sessao: str, contato: str, mensagens: list[ModelMessage]) -> None:
+    caminho = _caminho(sessao, contato)
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho.write_bytes(ModelMessagesTypeAdapter.dump_json(_limitar(mensagens)))
 
 
-def existe_historico(contato: str) -> bool:
-    return _caminho(contato).exists()
+def existe_historico(sessao: str, contato: str) -> bool:
+    return _caminho(sessao, contato).exists()
 
 
-def caminho_pausa(contato: str) -> Path:
-    return _caminho(contato).with_suffix(".pausa")
+def caminho_pausa(sessao: str, contato: str) -> Path:
+    return _caminho(sessao, contato).with_suffix(".pausa")
 
 
-def adicionar_ao_historico(contato: str, novas: list[ModelMessage]) -> None:
-    salvar_historico(contato, pegar_historico(contato) + novas)
+def adicionar_ao_historico(sessao: str, contato: str, novas: list[ModelMessage]) -> None:
+    salvar_historico(sessao, contato, pegar_historico(sessao, contato) + novas)
 
 
-def apagar_historico(contato: str) -> bool:
+def apagar_historico(sessao: str, contato: str) -> bool:
     """Apaga a conversa do contato (histórico e pausa). Devolve False se não havia nada."""
-    existia = existe_historico(contato) or caminho_pausa(contato).exists()
-    _caminho(contato).unlink(missing_ok=True)
-    caminho_pausa(contato).unlink(missing_ok=True)
+    existia = existe_historico(sessao, contato) or caminho_pausa(sessao, contato).exists()
+    _caminho(sessao, contato).unlink(missing_ok=True)
+    caminho_pausa(sessao, contato).unlink(missing_ok=True)
     return existia

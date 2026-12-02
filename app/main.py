@@ -8,6 +8,7 @@ from collections import deque
 from fastapi import FastAPI, HTTPException, Request
 
 from app import config  # noqa: F401  (carrega o .env antes do agente)
+from app.clientes import buscar
 from app.config import WHATSAPP_HOOK_HMAC_KEY
 from app.midia import (
     baixar_midia,
@@ -59,6 +60,11 @@ async def webhook(request: Request):
     if evento.get("event") not in ("message", "message.any", "message.reaction"):
         return {"status": "ignorado"}
 
+    sessao = (evento.get("session") or "default").strip()
+    if buscar(sessao) is None:
+        log.warning("Sessão %r não está em clientes.json. Mensagem ignorada.", sessao)
+        return {"status": "ignorado"}
+
     mensagem = evento.get("payload") or {}
     id_da_mensagem = mensagem.get("id") or ""
     if id_da_mensagem:
@@ -67,10 +73,10 @@ async def webhook(request: Request):
         _ids_vistos.append(id_da_mensagem)
 
     if evento.get("event") == "message.reaction":
-        return _reacao_da_equipe(mensagem)
+        return _reacao_da_equipe(mensagem, sessao)
 
     if mensagem.get("fromMe"):
-        return _mensagem_do_numero_da_barbearia(mensagem)
+        return _mensagem_do_numero_da_barbearia(mensagem, sessao)
 
     contato = mensagem.get("from") or ""
     texto = (mensagem.get("body") or "").strip()
@@ -78,12 +84,12 @@ async def webhook(request: Request):
         return {"status": "ignorado"}
 
     if not mensagem.get("hasMedia") and e_comando_reiniciar(texto):
-        reiniciar_em_segundo_plano(contato, evento.get("session") or "default")
+        reiniciar_em_segundo_plano(contato, sessao)
         return {"status": "ok"}
 
     if mensagem.get("hasMedia") or texto:
         # "Lido" 1 s depois que chega, sem esperar a transcrição de áudio nem o buffer.
-        agendar_leitura(contato, evento.get("session") or "default")
+        agendar_leitura(contato, sessao)
 
     if mensagem.get("hasMedia"):
         midia = mensagem.get("media") or {}
@@ -102,7 +108,7 @@ async def webhook(request: Request):
     elif not texto:
         return {"status": "ignorado"}
 
-    adicionar_mensagem(contato, texto, evento.get("session") or "default")
+    adicionar_mensagem(contato, texto, sessao)
     return {"status": "ok"}
 
 
@@ -160,7 +166,7 @@ def _em_segundo_plano(corrotina) -> None:
     tarefa.add_done_callback(_tarefas.discard)
 
 
-def _mensagem_do_numero_da_barbearia(mensagem: dict) -> dict:
+def _mensagem_do_numero_da_barbearia(mensagem: dict, sessao: str) -> dict:
     """Mensagem com fromMe. source "api" é a própria Duda (já está no histórico);
     "app" é alguém da equipe pelo celular."""
     id_da_mensagem = mensagem.get("id") or ""
@@ -179,11 +185,11 @@ def _mensagem_do_numero_da_barbearia(mensagem: dict) -> dict:
     if not texto:
         return {"status": "ignorado"}
 
-    _em_segundo_plano(tratar_mensagem_da_equipe(contato, texto))
+    _em_segundo_plano(tratar_mensagem_da_equipe(sessao, contato, texto))
     return {"status": "ok"}
 
 
-def _reacao_da_equipe(mensagem: dict) -> dict:
+def _reacao_da_equipe(mensagem: dict, sessao: str) -> dict:
     """Um 👍 da equipe (fromMe) em qualquer mensagem da conversa devolve o atendimento pra Duda."""
     reacao = mensagem.get("reaction") or {}
     if not mensagem.get("fromMe") or not e_joinha(reacao.get("text") or ""):
@@ -192,7 +198,7 @@ def _reacao_da_equipe(mensagem: dict) -> dict:
     contato = partes[1] if len(partes) >= 3 else ""
     if not contato or _e_grupo_status_ou_broadcast(contato):
         return {"status": "ignorado"}
-    _em_segundo_plano(tratar_joinha_da_equipe(contato))
+    _em_segundo_plano(tratar_joinha_da_equipe(sessao, contato))
     return {"status": "ok"}
 
 
