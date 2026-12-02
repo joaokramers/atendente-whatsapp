@@ -8,6 +8,7 @@ import httpx
 from openai import AsyncOpenAI
 
 from app.config import WAHA_API_KEY, WAHA_URL
+from app.whatsapp import tentar_de_novo
 
 log = logging.getLogger(__name__)
 
@@ -29,10 +30,13 @@ async def baixar_midia(url: str) -> bytes:
     # é sempre o WAHA_URL, só o caminho do arquivo é aproveitado da URL do evento.
     partes = urlsplit(url)
     destino = f"{WAHA_URL}{partes.path}" + (f"?{partes.query}" if partes.query else "")
-    async with httpx.AsyncClient(timeout=60) as client:
-        resposta = await client.get(destino, headers={"X-Api-Key": WAHA_API_KEY})
-        resposta.raise_for_status()
-        return resposta.content
+    async def uma_vez() -> bytes:
+        async with httpx.AsyncClient(timeout=60) as client:
+            resposta = await client.get(destino, headers={"X-Api-Key": WAHA_API_KEY})
+            resposta.raise_for_status()
+            return resposta.content
+
+    return await tentar_de_novo(uma_vez)
 
 
 def nome_do_arquivo_de_audio(mimetype: str, nome_original: str | None = None) -> str:

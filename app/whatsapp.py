@@ -1,9 +1,13 @@
 # Envia mensagens e sinais de presença (lido, digitando) pelo WhatsApp via API do WAHA. Peça: canal.
+import asyncio
+import logging
 from collections import deque
 
 import httpx
 
 from app.config import WAHA_API_KEY, WAHA_URL
+
+log = logging.getLogger(__name__)
 
 
 # Ids das mensagens que a própria Duda mandou. O WAHA devolve cada uma como evento com fromMe,
@@ -29,18 +33,31 @@ def foi_enviada_pela_duda(id_da_mensagem: str) -> bool:
     )
 
 
+async def tentar_de_novo(fazer):
+    """Roda a chamada ao WAHA. Se falhar, espera 2 s e tenta mais uma vez."""
+    try:
+        return await fazer()
+    except Exception:
+        log.warning("Chamada ao WAHA falhou. Nova tentativa em 2 s.")
+        await asyncio.sleep(2)
+        return await fazer()
+
+
 async def _post(caminho: str, corpo: dict) -> dict:
-    async with httpx.AsyncClient(timeout=30) as client:
-        resposta = await client.post(
-            f"{WAHA_URL}{caminho}",
-            headers={"X-Api-Key": WAHA_API_KEY},
-            json=corpo,
-        )
-        resposta.raise_for_status()
-        try:
-            return resposta.json()
-        except ValueError:
-            return {}
+    async def uma_vez() -> dict:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resposta = await client.post(
+                f"{WAHA_URL}{caminho}",
+                headers={"X-Api-Key": WAHA_API_KEY},
+                json=corpo,
+            )
+            resposta.raise_for_status()
+            try:
+                return resposta.json()
+            except ValueError:
+                return {}
+
+    return await tentar_de_novo(uma_vez)
 
 
 async def enviar_mensagem(chat_id: str, texto: str, sessao: str = "default") -> None:
@@ -66,12 +83,15 @@ async def resolver_chat_id(numero: str, sessao: str = "default") -> str | None:
     Mandar direto pra "numero@c.us" falha com "No LID for user" quando o WhatsApp ainda não
     ligou esse número ao id novo (LID) dele. Perguntar antes resolve a ligação.
     """
-    async with httpx.AsyncClient(timeout=30) as client:
-        resposta = await client.get(
-            f"{WAHA_URL}/api/contacts/check-exists",
-            headers={"X-Api-Key": WAHA_API_KEY},
-            params={"phone": numero, "session": sessao},
-        )
-        resposta.raise_for_status()
-        dados = resposta.json()
+    async def uma_vez() -> dict:
+        async with httpx.AsyncClient(timeout=30) as client:
+            resposta = await client.get(
+                f"{WAHA_URL}/api/contacts/check-exists",
+                headers={"X-Api-Key": WAHA_API_KEY},
+                params={"phone": numero, "session": sessao},
+            )
+            resposta.raise_for_status()
+            return resposta.json()
+
+    dados = await tentar_de_novo(uma_vez)
     return dados.get("chatId") if dados.get("numberExists") else None
