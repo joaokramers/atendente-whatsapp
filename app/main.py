@@ -190,7 +190,7 @@ def _mensagem_do_numero_da_barbearia(mensagem: dict, sessao: str) -> dict:
 
 
 def _reacao_da_equipe(mensagem: dict, sessao: str) -> dict:
-    """Um 👍 da equipe (fromMe) em qualquer mensagem da conversa devolve o atendimento pra Duda."""
+    """Um 👍 da equipe (fromMe) em qualquer mensagem da conversa devolve o atendimento e avisa o cliente."""
     reacao = mensagem.get("reaction") or {}
     if not mensagem.get("fromMe") or not e_joinha(reacao.get("text") or ""):
         return {"status": "ignorado"}

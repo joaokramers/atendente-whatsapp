@@ -8,14 +8,17 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 from app.agent import agent  # noqa: E402
 from app.clientes import buscar, nomes  # noqa: E402
+from app.ferramentas import toolset_do_cliente  # noqa: E402
 from app.ritmo import MENSAGEM_REINICIADO, dividir_mensagens, e_comando_reiniciar  # noqa: E402
 from app.humano import (  # noqa: E402
+    MENSAGEM_DE_VOLTA,
     Contexto,
     anexar_mensagem_do_cliente,
     e_joinha,
     pausa_ativa,
     processar_joinha_da_equipe,
     processar_mensagem_da_equipe,
+    registrar_volta,
     retomar,
 )
 from app.memory import apagar_historico, pegar_historico, salvar_historico  # noqa: E402
@@ -42,6 +45,14 @@ def _contexto() -> Contexto:
         numero_responsavel=cliente.numero_responsavel,
         terminal=True,
     )
+
+
+def _toolsets_do_chat():
+    cliente = buscar(sessao)
+    if cliente is None:
+        return None
+    toolset = toolset_do_cliente(cliente.ferramentas)
+    return [toolset] if toolset is not None else None
 
 
 while True:
@@ -80,11 +91,11 @@ while True:
         if not texto_da_equipe:
             print("Use: /equipe texto  (ou /equipe 👍 pra devolver a conversa pra Duda)")
         elif e_joinha(texto_da_equipe):
-            print(
-                "[👍: a Duda voltou. Ela não manda nada: espera a próxima mensagem do cliente]"
-                if processar_joinha_da_equipe(sessao, contato) == "voltou"
-                else "[👍: este contato não estava pausado]"
-            )
+            if processar_joinha_da_equipe(sessao, contato) == "voltou":
+                registrar_volta(sessao, contato)
+                print(f"[👍: o robô voltou e avisou o cliente]\n{MENSAGEM_DE_VOLTA}")
+            else:
+                print("[👍: este contato não estava pausado]")
         else:
             print({
                 "registrada": "[mensagem da equipe salva no histórico; a Duda ficou pausada neste contato]",
@@ -100,6 +111,7 @@ while True:
             mensagem,
             message_history=pegar_historico(sessao, contato),
             deps=_contexto(),
+            toolsets=_toolsets_do_chat(),
         )
     except KeyboardInterrupt:
         print("\n[interrompido. Manda a mensagem de novo ou digita sair.]")

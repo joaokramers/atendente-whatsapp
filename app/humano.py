@@ -20,6 +20,7 @@ from app.whatsapp import enviar_mensagem, resolver_chat_id
 log = logging.getLogger(__name__)
 
 MARCA_ATENDENTE = "[atendente humano]:"
+MENSAGEM_DE_VOLTA = "A conversa agora está novamente comigo. Pode continuar por aqui."
 
 
 @dataclass
@@ -210,8 +211,20 @@ def processar_mensagem_da_equipe(sessao: str, contato: str, texto: str) -> str:
     return "registrada" if anexar_mensagem_do_atendente(sessao, contato, texto) else "ignorada"
 
 
+def registrar_volta(sessao: str, contato: str) -> None:
+    """Guarda no histórico o aviso de que o robô retomou a conversa."""
+    adicionar_ao_historico(
+        sessao,
+        contato,
+        [ModelResponse(parts=[TextPart(content=MENSAGEM_DE_VOLTA)])],
+    )
+
+
 def processar_joinha_da_equipe(sessao: str, contato: str) -> str:
-    """A equipe reagiu com 👍 a uma mensagem da conversa: a Duda volta (mas não manda nada)."""
+    """A equipe reagiu com 👍 a uma mensagem da conversa: tira a pausa.
+
+    Devolve "voltou" ou "nada". Quem chama avisa o cliente com MENSAGEM_DE_VOLTA.
+    """
     return "voltou" if retomar(sessao, contato) else "nada"
 
 
@@ -222,4 +235,17 @@ async def tratar_mensagem_da_equipe(sessao: str, contato: str, texto: str) -> st
 
 async def tratar_joinha_da_equipe(sessao: str, contato: str) -> str:
     async with trava_do_contato(sessao, contato):
-        return processar_joinha_da_equipe(sessao, contato)
+        resultado = processar_joinha_da_equipe(sessao, contato)
+        if resultado != "voltou":
+            return resultado
+        try:
+            await enviar_mensagem(contato, MENSAGEM_DE_VOLTA, sessao)
+        except Exception:
+            log.exception(
+                "A pausa de %s na sessão %s foi retirada, mas o aviso ao cliente falhou.",
+                contato,
+                sessao,
+            )
+            return resultado
+        registrar_volta(sessao, contato)
+        return resultado

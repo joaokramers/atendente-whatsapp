@@ -3,12 +3,14 @@
     "sessao": "default",
     "prompt": "prompts/system_prompt.md",
     "faq_planilha_url": "https://docs.google.com/spreadsheets/d/1IyKDM7rj1BUNwYXFjhY0PL2Vi-hED5bsXCOWfDiroZU/export?format=csv",
-    "numero_responsavel": ""
+    "numero_responsavel": "",
+    "ferramentas": []
   },
   {
     "sessao": "PerdigueiroAlertas",
     "prompt": "prompts/rosanakramer_prompt.md",
     "faq_planilha_url": "https://docs.google.com/spreadsheets/d/1IyKDM7rj1BUNwYXFjhY0PL2Vi-hED5bsXCOWfDiroZU/export?format=csv",
-    "numero_responsavel": "5561999929269"
+    "numero_responsavel": "5561999929269",
+    "ferramentas": []
   }
 ]

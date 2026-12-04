@@ -11,6 +11,7 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from app.config import BUFFER_SEGUNDOS  # isort: skip  (carrega o .env antes do agente)
 from app.agent import agent
 from app.clientes import buscar
+from app.ferramentas import toolset_do_cliente
 from app.humano import Contexto, anexar_mensagem_do_cliente, pausa_ativa
 from app.memory import apagar_historico, pegar_historico, salvar_historico, trava_do_contato
 from app.midia import e_midia_longa, resumir_para_historico
@@ -22,6 +23,11 @@ from app.whatsapp import (
 )
 
 log = logging.getLogger(__name__)
+
+
+def _toolsets(nomes: tuple[str, ...]):
+    toolset = toolset_do_cliente(nomes)
+    return [toolset] if toolset is not None else None
 
 # Tempo de "digitando" de cada mensagem: 1 s mais 0,03 s por caractere, entre 1,5 e 4 segundos.
 SEGUNDOS_BASE_DIGITANDO = 1.0
@@ -210,6 +216,7 @@ async def _esperar_e_responder(chave: str) -> None:
                             faq_planilha_url=cliente.faq_planilha_url,
                             numero_responsavel=cliente.numero_responsavel,
                         ),
+                        toolsets=_toolsets(cliente.ferramentas),
                     )
                     agente = time.monotonic() - t_agente
                     t_resumo = time.monotonic()
