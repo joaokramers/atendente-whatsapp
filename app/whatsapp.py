@@ -1,6 +1,8 @@
 # Envia mensagens e sinais de presença (lido, digitando) pelo WhatsApp via API do WAHA. Peça: canal.
 import asyncio
+import base64
 import logging
+import re
 from collections import deque
 
 import httpx
@@ -62,6 +64,28 @@ async def _post(caminho: str, corpo: dict) -> dict:
 
 async def enviar_mensagem(chat_id: str, texto: str, sessao: str = "default") -> None:
     dados = await _post("/api/sendText", {"session": sessao, "chatId": chat_id, "text": texto})
+    _guardar_ids(dados)
+
+
+def _nome_da_foto(categoria: str) -> str:
+    nome = re.sub(r"[^a-z0-9]+", "-", categoria.lower()).strip("-")
+    return nome or "vinho"
+
+
+async def enviar_imagem(chat_id: str, jpeg: bytes, categoria: str, sessao: str = "default") -> None:
+    """Manda a foto da garrafa. O JPEG já vem pronto: o WhatsApp não aceita o webp do Drive."""
+    dados = await _post(
+        "/api/sendImage",
+        {
+            "session": sessao,
+            "chatId": chat_id,
+            "file": {
+                "mimetype": "image/jpeg",
+                "filename": f"{_nome_da_foto(categoria)}.jpg",
+                "data": base64.b64encode(jpeg).decode("ascii"),
+            },
+        },
+    )
     _guardar_ids(dados)
 
 

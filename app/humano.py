@@ -177,7 +177,8 @@ async def chamar_humano_agora(contexto: Contexto, motivo: str, resumo: str) -> s
     pausar(contexto.sessao, contexto.contato, motivo, resumo)
     return (
         "Pronto: a equipe foi avisada e a conversa com este cliente está pausada. "
-        "Escreve ao cliente uma mensagem curta dizendo que alguém da equipe vai responder por aqui."
+        "Escreve ao cliente exatamente esta frase, sem acrescentar pergunta nem outro texto: "
+        "OK, vou confirmar com a equipe e retornamos por aqui."
     )
 
 

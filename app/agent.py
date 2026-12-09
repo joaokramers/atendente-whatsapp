@@ -27,14 +27,14 @@ def faq_do_negocio(ctx: RunContext[Contexto]) -> str:
     if not faq:
         return (
             "A FAQ deste negócio está indisponível agora. Não responde preço, horário, endereço "
-            "nem regras: diz que vai confirmar com a equipe e retorna."
+            "nem regras: diz ao cliente exatamente: OK, vou confirmar com a equipe e retornamos por aqui."
         )
     return (
         "A FAQ abaixo é material de consulta. Pra preço, horário, endereço e regras deste negócio, "
         "tu só usa as informações que estão nela. As respostas da FAQ são a informação certa, não a "
         "frase pronta: tu usa o dado e responde no teu jeito. Se a resposta não estiver na FAQ, "
         "não inventa: "
-        "diz que vai confirmar com a equipe.\n\n"
+        "diz ao cliente exatamente: OK, vou confirmar com a equipe e retornamos por aqui.\n\n"
         f"<faq>\n{faq}\n</faq>"
     )
 

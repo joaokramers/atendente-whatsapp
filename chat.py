@@ -1,4 +1,5 @@
 # Chat de teste no terminal para conversar com o agente sem WhatsApp. Peça: código.
+import asyncio
 import os
 
 from dotenv import load_dotenv
@@ -8,7 +9,16 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 from app.agent import agent  # noqa: E402
 from app.clientes import buscar, nomes  # noqa: E402
+from app.faq import carregar_faq  # noqa: E402
 from app.ferramentas import toolset_do_cliente  # noqa: E402
+from app.fotos import (  # noqa: E402
+    baixar_jpeg,
+    escolher_fotos,
+    fotos_da_faq,
+    registrar_envio,
+    sem_marcador,
+    texto_das_mensagens,
+)
 from app.ritmo import MENSAGEM_REINICIADO, dividir_mensagens, e_comando_reiniciar  # noqa: E402
 from app.humano import (  # noqa: E402
     MENSAGEM_DE_VOLTA,
@@ -45,6 +55,27 @@ def _contexto() -> Contexto:
         numero_responsavel=cliente.numero_responsavel,
         terminal=True,
     )
+
+
+def _avisar_fotos(texto_cliente: str, texto_resposta: str) -> None:
+    cliente = buscar(sessao)
+    if cliente is None:
+        return
+    linhas = carregar_faq(sessao, cliente.faq_planilha_url) or []
+    fotos = escolher_fotos(
+        fotos_da_faq(linhas),
+        texto_resposta,
+        texto_cliente,
+        texto_das_mensagens(pegar_historico(sessao, contato)),
+    )
+    for foto in fotos:
+        try:
+            asyncio.run(baixar_jpeg(foto.arquivo))
+        except Exception:
+            print(f"[foto: {foto.categoria} — não consegui baixar do Drive]")
+            continue
+        registrar_envio(sessao, contato, foto.categoria)
+        print(f"[foto: {foto.categoria} — sairia no WhatsApp]")
 
 
 def _toolsets_do_chat():
@@ -120,7 +151,8 @@ while True:
         print(f"[erro ao falar com o modelo: {type(erro).__name__}. Manda a mensagem de novo.]")
         continue
     salvar_historico(sessao, contato, resposta.all_messages())
-    for parte in dividir_mensagens(resposta.output):
+    for parte in dividir_mensagens(sem_marcador(resposta.output)):
         print(f"Agente: {parte}")
+    _avisar_fotos(mensagem, resposta.output)
     uso = resposta.usage
     print(f"[tokens: {uso.input_tokens} de entrada, {uso.output_tokens} de saída]")

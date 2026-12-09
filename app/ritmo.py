@@ -11,12 +11,15 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
 from app.config import BUFFER_SEGUNDOS  # isort: skip  (carrega o .env antes do agente)
 from app.agent import agent
 from app.clientes import buscar
+from app.faq import carregar_faq
 from app.ferramentas import toolset_do_cliente
+from app.fotos import baixar_jpeg, escolher_fotos, fotos_da_faq, registrar_envio, sem_marcador, texto_das_mensagens
 from app.humano import Contexto, anexar_mensagem_do_cliente, pausa_ativa
 from app.memory import apagar_historico, pegar_historico, salvar_historico, trava_do_contato
 from app.midia import e_midia_longa, resumir_para_historico
 from app.whatsapp import (
     comecar_digitando,
+    enviar_imagem,
     enviar_mensagem,
     marcar_como_lida,
     parar_digitando,
@@ -225,7 +228,7 @@ async def _esperar_e_responder(chave: str) -> None:
                     novas = _trocar_texto_do_cliente(resposta.all_messages(), texto, texto_pro_historico)
                     salvar_historico(sessao, contato, novas)
 
-                    partes = dividir_mensagens(resposta.output)
+                    partes = dividir_mensagens(sem_marcador(resposta.output))
                     if partes:
                         # O tempo que o agente levou pensando já conta pra primeira mensagem.
                         await asyncio.sleep(
@@ -247,12 +250,31 @@ async def _esperar_e_responder(chave: str) -> None:
                 t_envio = time.monotonic()
                 await enviar_mensagem(contato, parte, sessao)
                 envio += time.monotonic() - t_envio
+            await _enviar_fotos(sessao, contato, cliente.faq_planilha_url, resposta.output, texto)
             _registrar_tempos(
                 contato, espera, fila, sinais, agente, resumo_da_midia, digitando, envio,
                 total=time.monotonic() - t_ultima_mensagem,
             )
     except Exception:
         log.exception("Falha ao responder o contato %s", contato)
+
+
+async def _enviar_fotos(sessao: str, contato: str, url: str, texto_resposta: str, texto_cliente: str) -> None:
+    """Manda a foto de cada vinho citado, se a planilha tiver o arquivo no Drive."""
+    linhas = carregar_faq(sessao, url) or []
+    fotos = escolher_fotos(
+        fotos_da_faq(linhas),
+        texto_resposta,
+        texto_cliente,
+        texto_das_mensagens(pegar_historico(sessao, contato)),
+    )
+    for foto in fotos:
+        try:
+            jpeg = await baixar_jpeg(foto.arquivo)
+            await enviar_imagem(contato, jpeg, foto.categoria, sessao)
+            registrar_envio(sessao, contato, foto.categoria)
+        except Exception:
+            log.exception("Falha ao enviar a foto de %s na sessão %s", foto.categoria, sessao)
 
 
 def _registrar_tempos(contato, espera, fila, sinais, agente, resumo_da_midia, digitando, envio, total) -> None:

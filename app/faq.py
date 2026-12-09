@@ -113,14 +113,20 @@ def _atualizar_em_segundo_plano(sessao: str, url: str) -> None:
 
 def texto_da_faq(sessao: str, url: str) -> str:
     """A FAQ em texto, agrupada por categoria. Vazio se não houver FAQ nenhuma."""
+    from app.fotos import id_da_foto
+
     linhas = carregar_faq(sessao, url)
     if not linhas:
         return ""
     por_categoria: dict[str, list[dict]] = {}
     for linha in linhas:
         por_categoria.setdefault(linha["categoria"] or "geral", []).append(linha)
+
     blocos = []
     for categoria, itens in por_categoria.items():
-        corpo = "\n".join(f"P: {i['pergunta']}\nR: {i['resposta']}" for i in itens)
+        visiveis = [i for i in itens if not id_da_foto(i["resposta"])]
+        if not visiveis:
+            continue
+        corpo = "\n".join(f"P: {i['pergunta']}\nR: {i['resposta']}" for i in visiveis)
         blocos.append(f"[{categoria}]\n{corpo}")
     return "\n\n".join(blocos)
