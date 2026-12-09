@@ -12,5 +12,12 @@
     "faq_planilha_url": "https://docs.google.com/spreadsheets/d/1IyKDM7rj1BUNwYXFjhY0PL2Vi-hED5bsXCOWfDiroZU/export?format=csv",
     "numero_responsavel": "5561999929269",
     "ferramentas": []
+  },
+  {
+    "sessao": "Teka",
+    "prompt": "prompts/tekadega.md",
+    "faq_planilha_url": "https://docs.google.com/spreadsheets/d/1DhmMUEB5xaglrFOvsL07O0ADadYoaHDp/export?format=csv",
+    "numero_responsavel": "5561999929269",
+    "ferramentas": []
   }
 ]
